@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://ntfy.sh; base-uri 'none'; form-action 'none'">
+<title>Notify Connect</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0b1020;
+    --card: #1b2435;
+    --card-2: #232f45;
+    --line: #2f3d57;
+    --text: #e8edf7;
+    --muted: #94a3b8;
+    --accent: #60a5fa;
+    --accent-bg: #2563eb;
+    --ok: #4ade80;
+    --warn: #fbbf24;
+    --bad: #f87171;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); }
+  body { font: 15px/1.45 system-ui, "Segoe UI", Roboto, sans-serif; min-height: 100vh; }
+  .wrap { max-width: 880px; margin: 0 auto; padding: 0 16px 48px; }
+
+  header { position: sticky; top: 0; z-index: 5; background: rgba(11, 16, 32, .94); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+  .bar { max-width: 880px; margin: 0 auto; padding: 12px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+  h1 { margin: 0; font-size: 20px; color: var(--accent); flex: 1 1 auto; white-space: nowrap; }
+  .status { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+  .dot.live { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+  .dot.connecting { background: var(--warn); }
+  .dot.retry { background: var(--bad); }
+  .tools { display: flex; flex-wrap: wrap; gap: 8px; }
+
+  button { font: inherit; color: var(--text); background: var(--card-2); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button[aria-pressed="true"] { background: var(--accent-bg); border-color: var(--accent-bg); }
+  button.primary { background: var(--accent-bg); border-color: var(--accent-bg); font-weight: 600; }
+  button.small { padding: 2px 8px; font-size: 12px; color: var(--muted); }
+
+  .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 14px 0 6px; }
+  input[type="search"], textarea { font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+  input[type="search"] { flex: 1 1 200px; min-width: 0; }
+  .chip { border-radius: 999px; }
+  .muted-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; color: var(--muted); font-size: 13px; padding-bottom: 6px; }
+
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin: 10px 0; }
+  .head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 4px; }
+  .badge { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: hsl(var(--h) 55% 26%); color: hsl(var(--h) 90% 86%); }
+  .app { font-weight: 600; }
+  .time { margin-left: auto; color: var(--muted); font-size: 12px; }
+  .title { font-weight: 600; overflow-wrap: anywhere; }
+  .text { color: #cbd5e1; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+  .empty, .pair { background: var(--card); border: 1px dashed var(--line); border-radius: 12px; padding: 22px; margin-top: 18px; color: var(--muted); }
+  .pair h2 { margin: 0 0 8px; color: var(--text); font-size: 18px; }
+  .pair ol { padding-left: 20px; }
+  textarea { width: 100%; min-height: 72px; margin: 10px 0; }
+  .hidden { display: none !important; }
+  footer { color: var(--muted); font-size: 12px; text-align: center; margin-top: 28px; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="bar">
+    <h1>🔔 Notify Connect</h1>
+    <div class="status" aria-live="polite"><span id="dot" class="dot"></span><span id="statusText">Not connected</span></div>
+    <div class="tools" id="tools">
+      <button id="btnDesktop" aria-pressed="false" title="Show a Windows notification for each new message">Desktop alerts</button>
+      <button id="btnSound" aria-pressed="false" title="Play a short beep for each new message">Sound</button>
+      <button id="btnClear" title="Erase the history stored in this browser">Clear</button>
+      <button id="btnUnpair" title="Forget the pairing on this laptop">Unpair</button>
+    </div>
+  </div>
+</header>
+
+<div class="wrap">
+
+  <section id="pairBox" class="pair hidden">
+    <h2>Connect your phones</h2>
+    <ol>
+      <li>Open <b>Notify Connect</b> on a phone.</li>
+      <li>Tap <b>Copy laptop link</b> and open that link in this browser, <br>or paste the link / pairing code below.</li>
+    </ol>
+    <textarea id="pairInput" placeholder="Paste the laptop link or pairing code here" spellcheck="false"></textarea>
+    <button id="btnPair" class="primary">Connect</button>
+    <div id="pairError" class="hidden" style="color: var(--bad); margin-top: 8px;">That does not look like a valid link or pairing code.</div>
+  </section>
+
+  <section id="feed" class="hidden">
+    <div class="filters">
+      <input id="search" type="search" placeholder="Search notifications" aria-label="Search notifications">
+      <span id="chips" style="display:contents"></span>
+    </div>
+    <div id="mutedRow" class="muted-row hidden"></div>
+    <div id="list"></div>
+    <div id="empty" class="empty hidden">
+      Waiting for notifications...<br>
+      On the phone, open the app and tap <b>Send test message</b> to check the connection.
+    </div>
+  </section>
+
+  <footer>
+    Messages are end-to-end encrypted: the relay (ntfy.sh) only sees scrambled text.<br>
+    History is kept only in this browser. Use <b>Clear</b> to erase it.
+  </footer>
+</div>
+
+<script>
+/*CRYPTO-START*/
+async function deriveKey(secret) {
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret));
+  return crypto.subtle.importKey('raw', hash, { name: 'AES-GCM' }, false, ['decrypt']);
+}
+
+async function decryptMsg(key, b64) {
+  const bin = atob(b64.trim());
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const iv = bytes.slice(0, 12);
+  const data = bytes.slice(12);
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: iv, tagLength: 128 }, key, data);
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+/*CRYPTO-END*/
+</script>
+
+<script>
+(function () {
+  'use strict';
+
+  const $ = (id) => document.getElementById(id);
+  const LS = {
+    get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage blocked */ } },
+    del(k) { try { localStorage.removeItem(k); } catch (e) { /* ignore */ } }
+  };
+
+  const PAIR_RE = /NC1:([A-Za-z0-9]{8,64}):([A-Za-z0-9]{16,128})/;
+  const MAX_ITEMS = 300;
+
+  let pair = LS.get('nc_pair', null);
+  let items = LS.get('nc_items', []);
+  let muted = LS.get('nc_muted', []);
+  let prefs = LS.get('nc_prefs', { desktop: false, sound: false });
+  let filterDevice = 'all';
+  let query = '';
+  let key = null;
+  let source = null;
+  let unread = 0;
+  let audio = null;
+  const seen = new Set(items.map((i) => i.id));
+
+  function parsePair(text) {
+    const m = PAIR_RE.exec(text || '');
+    return m ? { topic: m[1], secret: m[2] } : null;
+  }
+
+  // A pairing link carries the key after the # sign, which is never sent to any server.
+  const fromLink = parsePair(location.hash);
+  if (fromLink) {
+    pair = fromLink;
+    LS.set('nc_pair', pair);
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+
+  /* ---------- small DOM helpers (text only, never HTML) ---------- */
+  function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== '') node.textContent = text;
+    return node;
+  }
+
+  function hue(name) {
+    let h = 0;
+    for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) % 360;
+    return h;
+  }
+
+  function fmtTime(ts) {
+    const secs = (Date.now() - ts) / 1000;
+    if (secs < 45) return 'just now';
+    if (secs < 3600) return Math.max(1, Math.round(secs / 60)) + ' min ago';
+    const d = new Date(ts);
+    const t = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    return d.toDateString() === new Date().toDateString()
+      ? t
+      : d.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ', ' + t;
+  }
+
+  /* ---------- status ---------- */
+  function setStatus(state) {
+    const dot = $('dot');
+    dot.className = 'dot ' + state;
+    $('statusText').textContent =
+      state === 'live' ? 'Live' : state === 'connecting' ? 'Connecting...' : 'Reconnecting...';
+  }
+
+  /* ---------- rendering ---------- */
+  function render() {
+    const q = query.trim().toLowerCase();
+    const devices = Array.from(new Set(items.map((i) => i.dev))).sort();
+    if (filterDevice !== 'all' && devices.indexOf(filterDevice) === -1) filterDevice = 'all';
+
+    const chips = $('chips');
+    chips.textContent = '';
+    if (devices.length > 0) {
+      const all = el('button', 'chip', 'All phones');
+      all.setAttribute('aria-pressed', String(filterDevice === 'all'));
+      all.onclick = () => { filterDevice = 'all'; render(); };
+      chips.appendChild(all);
+      devices.forEach((name) => {
+        const b = el('button', 'chip', name);
+        b.setAttribute('aria-pressed', String(filterDevice === name));
+        b.onclick = () => { filterDevice = name; render(); };
+        chips.appendChild(b);
+      });
+    }
+
+    const row = $('mutedRow');
+    row.textContent = '';
+    row.classList.toggle('hidden', muted.length === 0);
+    if (muted.length > 0) {
+      row.appendChild(el('span', '', 'Muted apps:'));
+      muted.forEach((name) => {
+        const b = el('button', 'small', name + '  ✕');
+        b.title = 'Show ' + name + ' again';
+        b.onclick = () => { muted = muted.filter((m) => m !== name); LS.set('nc_muted', muted); render(); };
+        row.appendChild(b);
+      });
+    }
+
+    const shown = items.filter((i) =>
+      muted.indexOf(i.app) === -1 &&
+      (filterDevice === 'all' || i.dev === filterDevice) &&
+      (!q || (i.app + ' ' + i.title + ' ' + i.text + ' ' + i.dev).toLowerCase().indexOf(q) !== -1)
+    );
+
+    const list = $('list');
+    list.textContent = '';
+    shown.forEach((it) => list.appendChild(card(it)));
+    $('empty').classList.toggle('hidden', shown.length > 0);
+  }
+
+  function card(it) {
+    const box = el('article', 'card');
+    const head = el('div', 'head');
+    const badge = el('span', 'badge', it.dev);
+    badge.style.setProperty('--h', String(hue(it.dev)));
+    const time = el('span', 'time', fmtTime(it.ts));
+    time.title = new Date(it.ts).toLocaleString();
+    const mute = el('button', 'small', 'Mute app');
+    mute.title = 'Hide notifications from ' + it.app;
+    mute.onclick = () => {
+      if (muted.indexOf(it.app) === -1) muted.push(it.app);
+      LS.set('nc_muted', muted);
+      render();
+    };
+    head.append(badge, el('span', 'app', it.app), time, mute);
+    box.appendChild(head);
+    if (it.title) box.appendChild(el('div', 'title', it.title));
+    if (it.text) box.appendChild(el('div', 'text', it.text));
+    return box;
+  }
+
+  /* ---------- incoming messages ---------- */
+  function beep() {
+    try {
+      if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+      const osc = audio.createOscillator();
+      const gain = audio.createGain();
+      osc.frequency.value = 880;
+      gain.gain.value = 0.05;
+      osc.connect(gain);
+      gain.connect(audio.destination);
+      osc.start();
+      osc.stop(audio.currentTime + 0.15);
+    } catch (e) { /* sound not available */ }
+  }
+
+  function alertUser(it) {
+    if (document.hidden) {
+      unread += 1;
+      document.title = '(' + unread + ') Notify Connect';
+    }
+    if (prefs.sound) beep();
+    if (prefs.desktop && 'Notification' in window && Notification.permission === 'granted') {
+      try {
+        new Notification(it.app + ' · ' + it.dev, {
+          body: (it.title ? it.title + '\n' : '') + it.text,
+          tag: it.id
+        });
+      } catch (e) { /* ignore */ }
+    }
+  }
+
+  function addItem(it) {
+    items.push(it);
+    items.sort((a, b) => b.ts - a.ts);
+    if (items.length > MAX_ITEMS) items.length = MAX_ITEMS;
+    LS.set('nc_items', items);
+    if (Date.now() - it.ts < 60000 && muted.indexOf(it.app) === -1) alertUser(it);
+    render();
+  }
+
+  async function onEvent(e) {
+    let m;
+    try { m = JSON.parse(e.data); } catch (err) { return; }
+    if (!m || m.event !== 'message' || typeof m.message !== 'string') return;
+    const id = m.id || (String(m.time) + m.message.slice(0, 16));
+    if (seen.has(id)) return;
+    seen.add(id);
+    let d;
+    try { d = await decryptMsg(key, m.message); } catch (err) { return; }
+    addItem({
+      id: id,
+      dev: String(d.d || 'Phone'),
+      app: String(d.a || d.p || 'App'),
+      pkg: String(d.p || ''),
+      title: String(d.t || ''),
+      text: String(d.x || ''),
+      ts: Number(d.ts) || (Number(m.time) * 1000) || Date.now()
+    });
+  }
+
+  function connect() {
+    if (source) source.close();
+    setStatus('connecting');
+    source = new EventSource('https://ntfy.sh/' + pair.topic + '/sse?since=12h');
+    source.onopen = () => setStatus('live');
+    source.onerror = () => setStatus('retry');
+    source.onmessage = onEvent;
+  }
+
+  /* ---------- buttons ---------- */
+  function syncToggles() {
+    $('btnDesktop').setAttribute('aria-pressed', String(!!prefs.desktop));
+    $('btnSound').setAttribute('aria-pressed', String(!!prefs.sound));
+  }
+
+  $('btnDesktop').onclick = async () => {
+    if (!('Notification' in window)) { alert('This browser does not support desktop alerts.'); return; }
+    if (!prefs.desktop) {
+      const result = await Notification.requestPermission();
+      if (result !== 'granted') { alert('Desktop alerts were blocked. Allow them in the browser site settings.'); return; }
+    }
+    prefs.desktop = !prefs.desktop;
+    LS.set('nc_prefs', prefs);
+    syncToggles();
+  };
+
+  $('btnSound').onclick = () => {
+    prefs.sound = !prefs.sound;
+    LS.set('nc_prefs', prefs);
+    if (prefs.sound) beep();
+    syncToggles();
+  };
+
+  $('btnClear').onclick = () => {
+    if (!confirm('Erase all notifications stored in this browser?')) return;
+    items = [];
+    LS.del('nc_items');
+    render();
+  };
+
+  $('btnUnpair').onclick = () => {
+    if (!confirm('Forget the pairing on this laptop? You can pair again later.')) return;
+    LS.del('nc_pair'); LS.del('nc_items'); LS.del('nc_muted');
+    location.reload();
+  };
+
+  $('search').oninput = (e) => { query = e.target.value; render(); };
+
+  $('btnPair').onclick = () => {
+    const parsed = parsePair($('pairInput').value);
+    if (!parsed) { $('pairError').classList.remove('hidden'); return; }
+    LS.set('nc_pair', parsed);
+    location.reload();
+  };
+
+  // Opening a new pairing link in a tab that is already open.
+  window.addEventListener('hashchange', () => {
+    const p = parsePair(location.hash);
+    if (p) { LS.set('nc_pair', p); location.reload(); }
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) { unread = 0; document.title = 'Notify Connect'; }
+  });
+
+  /* ---------- start ---------- */
+  syncToggles();
+  if (!pair) {
+    $('pairBox').classList.remove('hidden');
+    $('tools').classList.add('hidden');
+    return;
+  }
+  $('feed').classList.remove('hidden');
+  deriveKey(pair.secret).then((k) => {
+    key = k;
+    render();
+    connect();
+    setInterval(render, 30000);
+  });
+})();
+</script>
+</body>
+</html>
